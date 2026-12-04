@@ -1,116 +1,61 @@
-"""CONTROLLER - aturan bisnis transaksi laundry: hitung biaya, estimasi selesai, status, nota, laporan."""
-from datetime import date, datetime, timedelta
+"""controller - validasi data pelanggan sebelum dikirim ke model."""
 
-from model.layanan_model import LayananModel
+# mengambil model pelanggan untuk mengakses data di database
 from model.pelanggan_model import PelangganModel
-from model.transaksi_model import TransaksiModel
-
-URUTAN_STATUS = ["Baru", "Proses", "Selesai", "Diambil"]
 
 
-class TransaksiController:
-    def __init__(self, petugas_login):
-        self.model = TransaksiModel()
-        self.layanan_model = LayananModel()
-        self.pelanggan_model = PelangganModel()
-        self.login = petugas_login
+# controller untuk mengatur data pelanggan laundry
+class PelangganController:
 
-    # ---------- data untuk combobox ----------
-    def daftar_pelanggan(self):
-        return self.pelanggan_model.semua()
+    def __init__(self):
+        # membuat objek model pelanggan agar bisa mengakses data pelanggan
+        self.model = PelangganModel()
 
-    def daftar_layanan(self):
-        return self.layanan_model.semua()
-
-    # ---------- hitung & simpan ----------
-    def _cek_jumlah(self, layanan, teks):
-        try:
-            jumlah = float(teks.replace(",", "."))
-        except ValueError:
-            raise ValueError("Berat / jumlah harus berupa angka.")
-        if jumlah <= 0:
-            raise ValueError("Berat / jumlah harus lebih dari 0.")
-        if layanan["jenis_layanan"] == "Satuan" and jumlah != int(jumlah):
-            raise ValueError("Layanan satuan harus bilangan bulat (pcs).")
-        return jumlah
-
-    def hitung_total(self, id_layanan, teks_jumlah):
-        """Total biaya = harga layanan x berat/jumlah."""
-        layanan = self.layanan_model.cari_id(id_layanan)
-        jumlah = self._cek_jumlah(layanan, teks_jumlah)
-        return round(layanan["harga_per_kg_atau_pcs"] * jumlah)
-
-    def simpan(self, id_pelanggan, id_layanan, teks_jumlah, langsung_lunas):
-        if id_pelanggan is None:
-            raise ValueError("Pilih pelanggan dulu.")
-        if id_layanan is None:
-            raise ValueError("Pilih layanan dulu.")
-        layanan = self.layanan_model.cari_id(id_layanan)
-        jumlah = self._cek_jumlah(layanan, teks_jumlah)
-        total = round(layanan["harga_per_kg_atau_pcs"] * jumlah)
-        sekarang = datetime.now()
-        nota = "LDR-" + sekarang.strftime("%Y%m%d%H%M%S")
-        selesai = date.today() + timedelta(days=layanan["estimasi_hari"])      # estimasi selesai otomatis
-        self.model.simpan(nota, id_pelanggan, self.login["id_petugas"], sekarang.strftime("%Y-%m-%d %H:%M"),
-                          selesai.isoformat(), "Lunas" if langsung_lunas else "Belum Lunas", total,
-                          id_layanan, jumlah)
-        return nota
-
-    # ---------- daftar & status ----------
+    # mengambil data pelanggan, bisa juga berdasarkan kata pencarian
     def daftar(self, cari=""):
+
+        # menghapus spasi berlebih dari kata pencarian sebelum dikirim ke model
         return self.model.semua(cari.strip())
 
-    @staticmethod
-    def terlambat(t):
-        """Cucian dianggap terlambat jika belum selesai padahal sudah lewat tanggal estimasi."""
-        return t["status_laundry"] in ("Baru", "Proses") and t["tanggal_selesai"] < date.today().isoformat()
+    # mengecek data pelanggan sebelum disimpan atau diubah
+    def _cek(self, nama, no_hp):
 
-    def ubah_status(self, id_transaksi, status_baru):
-        if id_transaksi is None:
-            raise ValueError("Pilih transaksi dari tabel dulu.")
-        t = self.model.cari_id(id_transaksi)
-        if status_baru == "Diambil" and t["status_pembayaran"] != "Lunas":
-            raise ValueError("Cucian belum lunas! Terima pembayaran dulu (tombol 'Tandai Lunas').")
-        if URUTAN_STATUS.index(status_baru) < URUTAN_STATUS.index(t["status_laundry"]):
-            raise ValueError("Status tidak boleh mundur.")
-        self.model.ubah_status(id_transaksi, status_baru)
+        # nama pelanggan tidak boleh kosong
+        if not nama.strip():
+            raise ValueError("Nama pelanggan wajib diisi.")
 
-    def tandai_lunas(self, id_transaksi):
-        if id_transaksi is None:
-            raise ValueError("Pilih transaksi dari tabel dulu.")
-        self.model.tandai_lunas(id_transaksi)
+        # nomor hp harus berupa angka dan panjangnya 8 sampai 15 digit
+        if not (no_hp.isdigit() and 8 <= len(no_hp) <= 15):
+            raise ValueError("No. HP harus angka 8-15 digit (agar bisa dihubungi saat cucian selesai).")
 
-    def hapus(self, id_transaksi):
-        if id_transaksi is None:
-            raise ValueError("Pilih transaksi dari tabel dulu.")
-        self.model.hapus(id_transaksi)
+    # menambahkan data pelanggan baru
+    def tambah(self, nama, no_hp, alamat):
 
-    def nota_teks(self, id_transaksi):
-        if id_transaksi is None:
-            raise ValueError("Pilih transaksi dari tabel dulu.")
-        t = self.model.cari_id(id_transaksi)
-        satuan = "pcs" if t["jenis_layanan"] == "Satuan" else "kg"
-        total = f"{t['total_biaya']:,}".replace(",", ".")
-        return (f"=== LAUNDRYKU ===\nNota      : {t['nota_id']}\nPelanggan : {t['pelanggan']}\n"
-                f"Masuk     : {t['tanggal_masuk']}\nEstimasi  : {t['tanggal_selesai']}\n"
-                f"----------------------------\n{t['nama_layanan']}\n"
-                f"  {t['berat_atau_jumlah']:g} {satuan}\nTOTAL     : Rp {total}\n"
-                f"Bayar     : {t['status_pembayaran']}\nStatus    : {t['status_laundry']}\n"
-                "----------------------------\nTerima kasih!")
+        # mengecek nama dan nomor hp sebelum data disimpan
+        self._cek(nama, no_hp.strip())
 
+        # mengirim data pelanggan yang sudah dibersihkan ke model
+        self.model.tambah(nama.strip(), no_hp.strip(), alamat.strip())
 
-class LaporanController:
-    def __init__(self):
-        self.model = TransaksiModel()
+    # mengubah data pelanggan yang sudah ada
+    def ubah(self, id_pelanggan, nama, no_hp, alamat):
 
-    def laporan(self, periode):
-        """periode: 'Hari ini', '7 hari terakhir', atau 'Semua'."""
-        dari = {"Hari ini": date.today(), "7 hari terakhir": date.today() - timedelta(days=6)}.get(periode)
-        dari = dari.isoformat() if dari else None
-        return self.model.ringkasan(dari), self.model.daftar_periode(dari)
+        # memastikan pelanggan sudah dipilih dari tabel
+        if id_pelanggan is None:
+            raise ValueError("Pilih pelanggan dari tabel dulu.")
 
-    def beranda(self):
-        return {"hari_ini": self.model.ringkasan(date.today().isoformat())["jumlah"],
-                "proses": self.model.hitung_status("Proses") + self.model.hitung_status("Baru"),
-                "siap": self.model.hitung_status("Selesai"),
-                "piutang": self.model.ringkasan()["piutang"]}
+        # mengecek kembali nama dan nomor hp yang baru
+        self._cek(nama, no_hp.strip())
+
+        # mengirim perubahan data pelanggan ke model
+        self.model.ubah(id_pelanggan, nama.strip(), no_hp.strip(), alamat.strip())
+
+    # menghapus data pelanggan dari database
+    def hapus(self, id_pelanggan):
+
+        # memastikan pelanggan yang akan dihapus sudah dipilih
+        if id_pelanggan is None:
+            raise ValueError("Pilih pelanggan dari tabel dulu.")
+
+        # menghapus data pelanggan melalui model
+        self.model.hapus(id_pelanggan)
